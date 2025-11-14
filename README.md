@@ -1,4 +1,4 @@
-# Meeting QA (Local MVP)
+# Meeting QA (Hackathon MVP)
 
 Local demo app to ingest meeting transcripts (EN/VN), auto-summarize + extract metadata, index to Qdrant, and chat with RAG.
 
@@ -38,7 +38,7 @@ Local demo app to ingest meeting transcripts (EN/VN), auto-summarize + extract m
 - Chat: ask questions across all meetings or scope to one. Answers show citations.
 
 ## Models
-- Default: CHAT_MODEL=gpt-4o-mini, EMBEDDING_MODEL=text-embedding-3-large.
+- Default: CHAT_MODEL=gpt-4o-mini, EMBEDDING_MODEL=text-embedding-3-small.
 - For OpenRouter, set `OPENAI_BASE_URL=https://api.openrouter.ai/v1` and `OPENAI_API_KEY` accordingly.
 
 ### Separate API keys for chat vs embeddings
