@@ -2,6 +2,7 @@ import os
 import json
 import streamlit as st
 from langdetect import detect
+from datetime import datetime, date as dt_date, time as dt_time
 
 from core.config import DB_PATH
 from core import db as dbm
@@ -25,16 +26,12 @@ tab_add, tab_manage, tab_chat = st.tabs(["➕ Add Meeting", "🗂️ Manage Meet
 
 with tab_add:
     st.subheader("Add a meeting")
-    with st.form("add_form"):
-        title = st.text_input("Title", "")
-        kind = st.selectbox("Kind", ["Sprint Planning", "Daily Standup", "Refinement", "Retrospective", "Design Review", "Other"], index=5)
-        date = st.date_input("Date")
-        participants_text = st.text_input("Participants (comma-separated)", "")
-        transcript_text = st.text_area("Transcript (paste plain text, EN/VN)", height=240)
-        submitted = st.form_submit_button("Add & Process")
-    if submitted:
-        if not title or not transcript_text.strip():
-            st.error("Title and transcript are required.")
+    with st.form("process_form"):
+        transcript_text = st.text_area("Transcript (paste plain text, EN/VN)", height=240, value=st.session_state.get("add_transcript_text", ""))
+        process = st.form_submit_button("Process")
+    if process:
+        if not transcript_text.strip():
+            st.error("Transcript is required.")
         else:
             try:
                 lang = "en"
@@ -42,15 +39,6 @@ with tab_add:
                     lang = detect(transcript_text) or "en"
                 except Exception:
                     pass
-                meeting_id = dbm.add_meeting(
-                    title=title,
-                    kind=kind,
-                    date=str(date),
-                    language=lang,
-                    participants_text=participants_text,
-                    transcript_text=transcript_text,
-                )
-                # Summarize + extract
                 glossary = None
                 glossary_path = "./data/glossary.json"
                 if os.path.exists(glossary_path):
@@ -61,36 +49,171 @@ with tab_add:
                                 glossary = glossary.get("terms") or []
                     except Exception:
                         glossary = None
-
+                # Summarize + extract
                 st.info("Summarizing and extracting metadata...")
                 out = summarize_and_extract(transcript_text, lang, glossary)
-
-                dbm.save_summary(
-                    meeting_id=meeting_id,
-                    tl_dr=out.get("tl_dr", ""),
-                    key_points_json=json.dumps(out.get("key_points", []), ensure_ascii=False),
-                    actions_json=json.dumps(out.get("action_items", []), ensure_ascii=False),
-                    decisions_json=json.dumps(out.get("decisions", []), ensure_ascii=False),
-                    risks_json=json.dumps(out.get("risks", []), ensure_ascii=False),
-                )
-                dbm.save_metadata(meeting_id, json.dumps(out.get("metadata", {}), ensure_ascii=False))
-
-                # Index to Qdrant
-                st.info("Indexing to vector store...")
-                payload_base = {
-                    "title": title,
-                    "kind": kind,
-                    "date": str(date),
-                    "language": lang,
-                }
-                index_meeting(meeting_id, transcript_text, payload_base)
-
-                st.success(f"Meeting added (ID {meeting_id}).")
-                with st.expander("Summary"):
-                    st.write(out.get("tl_dr", ""))
-                    st.write({"decisions": out.get("decisions", []), "action_items": out.get("action_items", [])})
+                st.session_state["add_transcript_text"] = transcript_text
+                st.session_state["add_lang"] = lang
+                st.session_state["add_out"] = out
+                md = out.get("metadata", {}) if isinstance(out, dict) else {}
+                # Suggest a title if possible from topics or TL;DR
+                title_suggestion = st.session_state.get("add_title")
+                if not title_suggestion:
+                    topics = md.get("topics") if isinstance(md, dict) else None
+                    if isinstance(topics, list) and topics:
+                        title_suggestion = ", ".join([str(t) for t in topics[:3]])
+                    else:
+                        title_suggestion = (str(out.get("tl_dr", ""))[:80] if isinstance(out, dict) else "")
+                st.session_state["add_title"] = title_suggestion or ""
+                st.session_state["add_kind"] = md.get("kind") or ""
+                st.session_state["add_date"] = md.get("date") or ""
+                parts = md.get("participants") or []
+                if isinstance(parts, list):
+                    st.session_state["add_participants"] = ", ".join(parts)
+                else:
+                    st.session_state["add_participants"] = str(parts or "")
             except Exception as e:
                 st.exception(e)
+    if "add_out" in st.session_state:
+        # Render uneditable Meeting Notes composed from LLM output
+        out = st.session_state.get("add_out", {}) or {}
+        try:
+            tl = out.get("tl_dr") or ""
+            kps = out.get("key_points") or []
+            decs = out.get("decisions") or []
+            acts = out.get("action_items") or []
+            rks = out.get("risks") or []
+        except Exception:
+            tl, kps, decs, acts, rks = "", [], [], [], []
+        md_lines = ["### Meeting Notes"]
+        if tl:
+            md_lines.append("**TL;DR**")
+            md_lines.append(tl)
+            md_lines.append("\n")
+        if kps:
+            md_lines.append("**Key Points**")
+            for kp in kps:
+                md_lines.append(f"- {kp}")
+            md_lines.append("\n")
+        if decs:
+            md_lines.append("**Decisions**")
+            for d in decs:
+                md_lines.append(f"- {d}")
+            md_lines.append("\n")
+        if acts:
+            md_lines.append("**Action Items**")
+            for a in acts:
+                if isinstance(a, dict):
+                    owner = a.get("owner") or ""
+                    task = a.get("task") or ""
+                    due = a.get("due_date") or ""
+                    prefix = f"[{owner}] " if owner else ""
+                    suffix = f" (due: {due})" if due else ""
+                    md_lines.append(f"- {prefix}{task}{suffix}")
+                else:
+                    md_lines.append(f"- {a}")
+            md_lines.append("\n")
+        if rks:
+            md_lines.append("**Risks**")
+            for r in rks:
+                md_lines.append(f"- {r}")
+            md_lines.append("\n")
+        st.markdown("\n".join(md_lines))
+        kinds = [
+            "Sprint Planning",
+            "Daily Standup",
+            "Refinement",
+            "Retrospective",
+            "Design Review",
+            "Technical Discuss",
+            "Other",
+        ]
+        # Prepare default date/time from extracted metadata
+        raw_date = st.session_state.get("add_date", "") or ""
+        def_date = dt_date.today()
+        def_time = dt_time(0, 0)
+        try:
+            if " " in raw_date:
+                dt = datetime.strptime(raw_date, "%Y-%m-%d %H:%M")
+                def_date = dt_date(dt.year, dt.month, dt.day)
+                def_time = dt_time(dt.hour, dt.minute)
+            elif raw_date:
+                dt = datetime.strptime(raw_date, "%Y-%m-%d")
+                def_date = dt_date(dt.year, dt.month, dt.day)
+        except Exception:
+            pass
+        # Prepare default kind index
+        default_kind = st.session_state.get("add_kind", "") or "Other"
+        try:
+            kind_index = kinds.index(default_kind) if default_kind in kinds else kinds.index("Other")
+        except Exception:
+            kind_index = len(kinds) - 1
+
+        with st.form("confirm_form"):
+            title = st.text_input("Title", st.session_state.get("add_title", ""))
+            kind = st.selectbox("Kind", kinds, index=kind_index)
+            date_val = st.date_input("Date", def_date)
+            time_val = st.time_input("Time (optional)", def_time)
+            participants_text = st.text_input("Participants (comma-separated)", st.session_state.get("add_participants", ""))
+            add_submitted = st.form_submit_button("Add")
+        if add_submitted:
+            if not title or not st.session_state.get("add_transcript_text", "").strip():
+                st.error("Title and transcript are required.")
+            else:
+                try:
+                    dt_str = date_val.isoformat()
+                    if isinstance(time_val, dt_time):
+                        dt_str = f"{dt_str} {time_val.strftime('%H:%M')}"
+                    meeting_id = dbm.add_meeting(
+                        title=title,
+                        kind=kind,
+                        date=dt_str,
+                        language=st.session_state.get("add_lang", "en"),
+                        participants_text=participants_text,
+                        transcript_text=st.session_state.get("add_transcript_text", ""),
+                    )
+                    out = st.session_state.get("add_out", {})
+                    dbm.save_summary(
+                        meeting_id=meeting_id,
+                        tl_dr=out.get("tl_dr", ""),
+                        key_points_json=json.dumps(out.get("key_points", []), ensure_ascii=False),
+                        actions_json=json.dumps(out.get("action_items", []), ensure_ascii=False),
+                        decisions_json=json.dumps(out.get("decisions", []), ensure_ascii=False),
+                        risks_json=json.dumps(out.get("risks", []), ensure_ascii=False),
+                    )
+                    # Save combined metadata including summary fields as well
+                    meta_only = out.get("metadata", {}) if isinstance(out, dict) else {}
+                    combined_meta = {
+                        **(meta_only if isinstance(meta_only, dict) else {}),
+                        "tl_dr": out.get("tl_dr", ""),
+                        "key_points": out.get("key_points", []),
+                        "decisions": out.get("decisions", []),
+                        "action_items": out.get("action_items", []),
+                        "risks": out.get("risks", []),
+                    }
+                    dbm.save_metadata(meeting_id, json.dumps(combined_meta, ensure_ascii=False))
+                    # Index to Qdrant
+                    st.info("Indexing to vector store...")
+                    payload_base = {
+                        "title": title,
+                        "kind": kind,
+                        "date": dt_str,
+                        "language": st.session_state.get("add_lang", "en"),
+                    }
+                    index_meeting(meeting_id, st.session_state.get("add_transcript_text", ""), payload_base)
+                    st.success(f"Meeting added (ID {meeting_id}).")
+                    with st.expander("Summary"):
+                        st.write(out.get("tl_dr", ""))
+                        st.write({"decisions": out.get("decisions", []), "action_items": out.get("action_items", [])})
+                    st.session_state.pop("add_transcript_text", None)
+                    st.session_state.pop("add_lang", None)
+                    st.session_state.pop("add_out", None)
+                    st.session_state.pop("add_title", None)
+                    st.session_state.pop("add_kind", None)
+                    st.session_state.pop("add_date", None)
+                    st.session_state.pop("add_participants", None)
+                except Exception as e:
+                    st.exception(e)
 
 with tab_manage:
     st.subheader("Manage meetings")
