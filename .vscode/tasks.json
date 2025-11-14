@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "reset-meeting-qa-data",
+      "type": "shell",
+      "command": "/bin/bash",
+      "args": [
+        "-lc",
+        "if [ -f .env ]; then set -a; source .env; set +a; fi; rm -f \"${DB_PATH:-./data/app.db}\"; curl -s -X DELETE \"${QDRANT_URL:-http://localhost:6333}/collections/meeting_chunks\" || true"
+      ],
+      "problemMatcher": []
+    }
+  ]
+}

@@ -6,3 +6,5 @@ qdrant_storage/
 .env
 /data/app.db
 .streamlit/
+.dbeaver-project/
+.mypy_cache/
