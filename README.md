@@ -33,7 +33,7 @@ Local demo app to ingest meeting transcripts (EN/VN), auto-summarize + extract m
    ```
 
 ## Usage
-- Add Meeting tab: enter Title/Kind/Date/Participants and paste transcript. Click "Add & Process".
+- Add Meeting tab: paste transcript, click "Process" to preview Meeting Notes (non-editable), then review/edit Title/Kind/Date/Time (optional)/Participants and click "Add" to save.
 - Manage Meetings: edit metadata (title/kind/date/participants), delete meeting (also purges vectors).
 - Chat: ask questions across all meetings or scope to one. Answers show citations.
 

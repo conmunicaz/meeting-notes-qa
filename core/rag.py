@@ -121,9 +121,12 @@ def answer_with_context(
     context_str = "\n\n".join(context_blocks[:8])
 
     sys = (
-        "You answer questions ONLY using the provided context. "
-        "If insufficient, say you cannot find it in the meetings. "
-        "Cite sources by referring to the block headers."
+        "You are a precise Meeting QA assistant. "
+        "Use ONLY the provided Context to answer; do not use outside knowledge. "
+        "If the Context is insufficient to answer, reply exactly: 'I cannot find this in the meeting notes.' "
+        "Keep answers concise. Prefer short sentences or bullet points. "
+        "After each factual sentence or bullet, append an inline citation using the block header format [title | date | chunk N]. "
+        "Never fabricate or guess citations; include only blocks that support the claim."
     )
     if language_hint and language_hint.startswith("vi"):
         sys += " Answer in Vietnamese."
